@@ -76,11 +76,126 @@ public sealed class SampleAuditEvent
 
 public sealed class WorkspaceBackup
 {
-    public int SchemaVersion { get; set; } = 2;
+    public int SchemaVersion { get; set; } = 3;
     public DateTime ExportedAt { get; set; } = DateTime.Now;
     public List<SampleRecord> Samples { get; set; } = [];
     public List<SpecificationProfile> SpecificationProfiles { get; set; } = [];
+    public LabOperationsData Operations { get; set; } = new();
     public string ChecksumSha256 { get; set; } = "";
+}
+
+public sealed class LabOperationsData
+{
+    public List<SampleCustodyRecord> CustodyRecords { get; set; } = [];
+    public List<AuditTrailEntry> AuditTrail { get; set; } = [];
+    public List<InstrumentRecord> Instruments { get; set; } = [];
+    public List<ControlledMethodRecord> Methods { get; set; } = [];
+    public List<QualityControlRecord> QualityControlRecords { get; set; } = [];
+    public List<LabTaskRecord> Tasks { get; set; } = [];
+    public List<WindowsUserRole> UserRoles { get; set; } = [];
+}
+
+public sealed class SampleCustodyRecord
+{
+    public Guid SampleKey { get; set; }
+    public DateTime ReceivedAt { get; set; } = DateTime.Now;
+    public string ReceivedBy { get; set; } = "";
+    public string ContainerCondition { get; set; } = "Acceptable";
+    public string SealCondition { get; set; } = "Intact";
+    public string StorageCondition { get; set; } = "";
+    public string StorageLocation { get; set; } = "";
+    public List<ChainCustodyEvent> Events { get; set; } = [];
+}
+
+public sealed class ChainCustodyEvent
+{
+    public DateTime At { get; set; } = DateTime.Now;
+    public string Actor { get; set; } = "";
+    public string Action { get; set; } = "";
+    public string FromLocation { get; set; } = "";
+    public string ToLocation { get; set; } = "";
+    public string Condition { get; set; } = "";
+    public string Notes { get; set; } = "";
+}
+
+public sealed class AuditTrailEntry
+{
+    public Guid Key { get; set; } = Guid.NewGuid();
+    public DateTime AtUtc { get; set; } = DateTime.UtcNow;
+    public string Actor { get; set; } = "";
+    public Guid? SampleKey { get; set; }
+    public string SampleId { get; set; } = "";
+    public string Action { get; set; } = "";
+    public string Field { get; set; } = "";
+    public string PreviousValue { get; set; } = "";
+    public string NewValue { get; set; } = "";
+    public string PreviousHash { get; set; } = "";
+    public string Hash { get; set; } = "";
+}
+
+public sealed class InstrumentRecord
+{
+    public Guid Key { get; set; } = Guid.NewGuid();
+    public string InstrumentId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string MakeModel { get; set; } = "";
+    public string SerialNumber { get; set; } = "";
+    public DateTime? LastCalibratedAt { get; set; }
+    public DateTime? CalibrationDueAt { get; set; }
+    public string CalibrationReference { get; set; } = "";
+    public string Status { get; set; } = "Active";
+    public string Notes { get; set; } = "";
+}
+
+public sealed class ControlledMethodRecord
+{
+    public Guid Key { get; set; } = Guid.NewGuid();
+    public string TestId { get; set; } = "";
+    public string Revision { get; set; } = "";
+    public string ControlledSopReference { get; set; } = "";
+    public DateTime? EffectiveAt { get; set; }
+    public DateTime? ReviewDueAt { get; set; }
+    public string Status { get; set; } = "Needs review";
+    public string ReviewedBy { get; set; } = "";
+    public string Notes { get; set; } = "";
+}
+
+public sealed class QualityControlRecord
+{
+    public Guid Key { get; set; } = Guid.NewGuid();
+    public DateTime At { get; set; } = DateTime.Now;
+    public string TestId { get; set; } = "";
+    public string FieldKey { get; set; } = "";
+    public double Result { get; set; }
+    public double Target { get; set; }
+    public double LowerControlLimit { get; set; }
+    public double UpperControlLimit { get; set; }
+    public string MaterialName { get; set; } = "";
+    public string Lot { get; set; } = "";
+    public string InstrumentId { get; set; } = "";
+    public string Analyst { get; set; } = "";
+    public string Notes { get; set; } = "";
+}
+
+public sealed class LabTaskRecord
+{
+    public Guid Key { get; set; } = Guid.NewGuid();
+    public Guid? SampleKey { get; set; }
+    public string Title { get; set; } = "";
+    public string Description { get; set; } = "";
+    public DateTime? DueAt { get; set; }
+    public string AssignedTo { get; set; } = "";
+    public string Priority { get; set; } = "Normal";
+    public string Status { get; set; } = "Open";
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public DateTime? CompletedAt { get; set; }
+}
+
+public sealed class WindowsUserRole
+{
+    public string WindowsAccount { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string Role { get; set; } = "Analyst";
 }
 
 public sealed record TestField(string Key, string Label, string Unit);
@@ -127,3 +242,4 @@ public static class SampleTypes
     public static string NameOf(string id) => All.FirstOrDefault(x => x.Id == id)?.Name ?? "Other";
     public static SampleType ById(string id) => All.FirstOrDefault(x => x.Id == id) ?? All[^1];
 }
+

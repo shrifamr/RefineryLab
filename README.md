@@ -12,12 +12,22 @@ RefineryLab helps a laboratory chemist organize the path from sample receipt to 
 - Records numeric results and user-entered minimum/maximum specification limits for each test property.
 - Manages versioned specification profiles and snapshots their limits into each sample at intake, so later profile edits do not rewrite old sample records.
 - Captures analyst, instrument ID, method revision, completion time, and a sample-level review history.
+- Records receipt time, receiving Windows account, container and seal condition, storage condition/location, and a timestamped chain-of-custody event history.
 - Calculates a transparent status: pending, in progress, specification required, pass against entered limits, or outside an entered limit.
 - Provides calculators for API gravity / specific gravity, acid number, capillary viscosity, mass balance, and a sulfur mass-blend screening estimate.
 - Builds rule-based next-step prompts for common failed or incomplete results.
 - Presents a structured nonconformance plan: verify sample and method, confirm the result under the quality procedure, investigate test-specific contributors, review approved improvement options with qualified personnel, and retest before disposition.
 - Calculates replicate mean, sample standard deviation, and relative standard deviation for laboratory QC review.
 - Records peer reviewer, review notes, timestamp, and review history; result edits invalidate the review timestamp.
+- Maintains a hash-linked field-level audit trail with actor, timestamp, prior value, new value, and integrity verification on load.
+- Registers instruments, calibration references, due dates, and service status; sample result entry warns when a referenced instrument is unregistered, overdue, or out of service.
+- Tracks lab-controlled method revision, SOP reference, effective date, reviewer, due date, and status separately from the built-in educational method summaries.
+- Records control-material QC results with target and user-defined control limits, plots a control chart, and flags points outside the recorded limits.
+- Estimates combined and expanded measurement uncertainty from entered repeatability, calibration, resolution, and coverage-factor inputs.
+- Exports a paginated PDF sample review report containing intake, custody, results, limits, review status, and audit events.
+- Provides a due-dated lab task queue for sample follow-up, retesting, calibration, and method review.
+- Maps Windows sign-in accounts to Analyst, Reviewer, or Administrator roles; peer review records the active account and prevents the entered analyst account from reviewing its own sample.
+- Exports and restores password-encrypted workspace backups using AES-GCM authenticated encryption; the password is required for restore and cannot be recovered by the app.
 - Exports all sample results to one spreadsheet-ready CSV file.
 - Creates SHA-256 integrity-checked workspace backups and verifies them on import. Older schema-version 1 backups remain importable.
 - Autosaves valid edits locally, validates numeric entry and specification ranges, and recovers from a rolling backup when the primary local data file is unreadable.
@@ -37,11 +47,24 @@ RefineryLab helps a laboratory chemist organize the path from sample receipt to 
 9. Individual CSV/JSON export, batch CSV export, and integrity-checked workspace backup and restore.
 10. Offline local storage, atomic saves, rolling recovery copies, and standalone Windows builds for three CPU architectures.
 
+## Additional professional capabilities
+
+11. Sample receipt and timestamped custody handoffs, including container, seal, and storage observations.
+12. Hash-linked, field-level change history; integrity checks detect changes that break the event chain, but this is not a digital signature or protection against privileged local tampering.
+13. Instrument identity and calibration register with warnings during result entry.
+14. Controlled method revision and SOP register with effective and review dates.
+15. QC material entry, control-limit plots, and out-of-control point flags using user-entered limits.
+16. Transparent combined and expanded uncertainty screening estimate with documented assumptions.
+17. Paginated sample review reports in PDF format.
+18. Follow-up task queue with due dates, priority, assignee, and completion state.
+19. Local Windows account role mapping, role-gated administration, and independent peer-review checks.
+20. Passphrase-protected authenticated workspace backup and restore; encrypted backup files do not encrypt the live local JSON records.
+
 ## Technology
 
 - C# / WPF
 - .NET 10 LTS
-- JSON local storage under `%LOCALAPPDATA%\RefineryLab\`
+- JSON local storage under `%LOCALAPPDATA%\RefineryLab\` (`samples.json`, `specification-profiles.json`, and `lab-operations.json`)
 - No backend, database server, telemetry, or network calls from the application
 
 ## Build and publish
@@ -63,7 +86,7 @@ The standalone executable is `artifacts\win-x64\RefineryLab.exe`. It includes th
 
 ## Data and privacy
 
-The application stores sample records and specification profiles on the current Windows user profile under `%LOCALAPPDATA%\RefineryLab\` and keeps rolling `.bak` copies on save. For a portable or isolated workspace, set `REFINERYLAB_DATA_DIR` to a folder before launching. It does not upload those records. Exported backups may contain confidential plant or customer information; protect them according to your organization’s information-handling rules.
+The application stores records on the current Windows user profile under `%LOCALAPPDATA%\RefineryLab\` and keeps rolling `.bak` copies on save. Live JSON files are not encrypted; encrypted backup exports are available separately. For a portable or shared workspace, set `REFINERYLAB_DATA_DIR` to a folder before launching and configure Windows folder permissions for each account. Role mappings use the active Windows account and do not replace Windows access controls or constitute authenticated digital signatures. The app does not upload records. Exported records may contain confidential plant or customer information; protect them according to your organization’s information-handling rules.
 
 ## Decision boundaries
 
@@ -102,3 +125,4 @@ Issues and pull requests are welcome for corrections, additional validated metho
 ## License
 
 MIT. See [LICENSE](LICENSE).
+

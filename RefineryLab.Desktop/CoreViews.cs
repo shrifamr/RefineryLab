@@ -202,12 +202,14 @@ public sealed class TestLibraryView : UserControl
 
 public sealed class QualityView : UserControl
 {
-    public QualityView(IReadOnlyList<SampleRecord> samples, Action export, Action import)
+    public QualityView(IReadOnlyList<SampleRecord> samples, Action export, Action import, Action exportEncrypted, Action importEncrypted, bool canImport)
     {
-        var page = Ui.Page("QUALITY CONTROL", "Quality review", "Summary of locally stored records. No default product limits are provided.");
+        var page = Ui.Page("QUALITY CONTROL", "Quality review", "Summary of sample and laboratory records. No default product limits or QC acceptance limits are provided.");
         var head = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
         var backup = Ui.Button("⇩  Export workspace backup"); backup.Margin = new Thickness(0, 0, 7, 0); backup.Click += (_, _) => export(); head.Children.Add(backup);
-        var restore = Ui.Button("⇧  Import backup"); restore.Click += (_, _) => import(); head.Children.Add(restore); page.Children.Add(head);
+        var encryptedExport = Ui.Button("Export encrypted"); encryptedExport.Margin = new Thickness(0, 0, 7, 0); encryptedExport.Click += (_, _) => exportEncrypted(); head.Children.Add(encryptedExport);
+        var restore = Ui.Button("⇧  Import backup"); restore.IsEnabled = canImport; restore.Click += (_, _) => import(); head.Children.Add(restore);
+        var encryptedImport = Ui.Button("Import encrypted"); encryptedImport.IsEnabled = canImport; encryptedImport.Margin = new Thickness(7, 0, 0, 0); encryptedImport.Click += (_, _) => importEncrypted(); head.Children.Add(encryptedImport); page.Children.Add(head);
         var statuses = samples.Select(DecisionEngine.GetSampleState).ToList();
         var grid = new UniformGrid { Columns = 5 };
         grid.Children.Add(Ui.StatCard("Within entered limits", statuses.Count(x => x == ReviewState.Pass).ToString(), "Not final product release", "✓", "#E9F5F1"));
@@ -285,3 +287,4 @@ public sealed class QualityView : UserControl
         Content = page;
     }
 }
+
