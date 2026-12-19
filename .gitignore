@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+artifacts/
+.vs/
+.vscode/
+*.user
+*.suo
+*.tmp
+*.bak
+/AGENTS.md
+/sources/
