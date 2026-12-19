@@ -9,24 +9,44 @@ namespace RefineryLab.Desktop;
 public sealed class SampleDetailView : UserControl
 {
     private readonly SampleRecord sample;
+    private readonly SampleCustodyRecord? custody;
+    private readonly LabOperationsData operations;
+    private readonly string currentActor;
+    private readonly IReadOnlyList<InstrumentRecord> instruments;
+    private readonly IReadOnlyList<ControlledMethodRecord> methods;
     private readonly Action<SampleRecord> saveAction;
     private readonly Func<SampleRecord, bool> saveDraftAction;
     private readonly Action<SampleRecord, string, string> peerReviewAction;
+    private readonly Action<SampleCustodyRecord, ChainCustodyEvent> saveCustodyAction;
+    private readonly Action<SampleRecord> createTaskAction;
+    private readonly Action<SampleRecord> exportPdfAction;
+    private readonly bool canDelete;
     private readonly HashSet<TextBox> invalidInputs = [];
     private TextBlock? peerReviewStatus;
 
-    public SampleDetailView(SampleRecord sample, Func<SampleRecord, bool> saveDraftAction, Action<SampleRecord> saveAction, Action<SampleRecord, string, string> peerReviewAction, Action back, Action<SampleRecord> exportCsv, Action<SampleRecord> exportJson, Action<SampleRecord> delete)
+    public SampleDetailView(SampleRecord sample, SampleCustodyRecord? custody, LabOperationsData operations, string currentActor, IReadOnlyList<InstrumentRecord> instruments, IReadOnlyList<ControlledMethodRecord> methods, Func<SampleRecord, bool> saveDraftAction, Action<SampleRecord> saveAction, Action<SampleRecord, string, string> peerReviewAction, Action<SampleCustodyRecord, ChainCustodyEvent> saveCustodyAction, Action<SampleRecord> createTaskAction, Action back, Action<SampleRecord> exportCsv, Action<SampleRecord> exportJson, Action<SampleRecord> exportPdfAction, Action<SampleRecord> delete, bool canDelete)
     {
         this.sample = sample;
+        this.custody = custody;
+        this.operations = operations;
+        this.currentActor = currentActor;
+        this.instruments = instruments;
+        this.methods = methods;
         this.saveDraftAction = saveDraftAction;
         this.saveAction = saveAction;
         this.peerReviewAction = peerReviewAction;
+        this.saveCustodyAction = saveCustodyAction;
+        this.createTaskAction = createTaskAction;
+        this.exportPdfAction = exportPdfAction;
+        this.canDelete = canDelete;
         var page = Ui.Page("SAMPLE WORKFLOW", "Sample record", "Record measurements and applicable limits, then use the guidance to review next steps.");
         var toolbar = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 13) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
+        var pdf = Ui.Button("Export PDF report"); pdf.Margin = new Thickness(0, 0, 7, 0); pdf.Click += (_, _) => { if (ValidateInputs()) exportPdfAction(sample); }; actions.Children.Add(pdf);
         var csv = Ui.Button("Export CSV"); csv.Margin = new Thickness(0, 0, 7, 0); csv.Click += (_, _) => { if (ValidateInputs()) exportCsv(sample); }; actions.Children.Add(csv);
         var json = Ui.Button("Export JSON"); json.Margin = new Thickness(0, 0, 7, 0); json.Click += (_, _) => { if (ValidateInputs()) exportJson(sample); }; actions.Children.Add(json);
-        var remove = Ui.Button("Delete"); remove.Foreground = Ui.Brush("#B64F49"); remove.Click += (_, _) => delete(sample); actions.Children.Add(remove);
+        var taskButton = Ui.Button("Create follow-up task"); taskButton.Margin = new Thickness(0, 0, 7, 0); taskButton.Click += (_, _) => createTaskAction(sample); actions.Children.Add(taskButton);
+        var remove = Ui.Button("Delete"); remove.Foreground = Ui.Brush("#B64F49"); remove.IsEnabled = canDelete; remove.Click += (_, _) => delete(sample); actions.Children.Add(remove);
         DockPanel.SetDock(actions, Dock.Left); toolbar.Children.Add(actions);
         var returnButton = Ui.Button("←  Back to samples"); returnButton.Background = Brushes.Transparent; returnButton.Foreground = Ui.Teal; returnButton.Padding = new Thickness(0, 5, 0, 5); returnButton.Click += (_, _) => { if (ValidateInputs()) back(); }; toolbar.Children.Add(returnButton);
         page.Children.Add(toolbar);
@@ -41,11 +61,37 @@ public sealed class SampleDetailView : UserControl
         AddMeta(metadata, "Collection date", sample.CollectedAt.ToString("yyyy-MM-dd"));
         AddMeta(metadata, "Analyst", string.IsNullOrWhiteSpace(sample.Analyst) ? "—" : sample.Analyst);
         AddMeta(metadata, "Test count", sample.Tests.Count.ToString());
+        AddMeta(metadata, "Received", custody?.ReceivedAt.ToString("yyyy-MM-dd HH:mm") ?? "Not recorded");
+        AddMeta(metadata, "Received by", string.IsNullOrWhiteSpace(custody?.ReceivedBy) ? "—" : custody.ReceivedBy);
         infoStack.Children.Add(metadata);
         if (sample.SpecificationProfileKey is not null)
             infoStack.Children.Add(Ui.Text($"Intake specification: {sample.SpecificationProfileName}  ·  {sample.SpecificationReference}  ·  Revision {sample.SpecificationRevision}  ·  {sample.SpecificationSnapshot.Count} snapshot limits", 9, Ui.Teal, FontWeights.SemiBold));
         if (!string.IsNullOrWhiteSpace(sample.Notes)) infoStack.Children.Add(Ui.Text("Intake notes: " + sample.Notes, 9, Ui.Muted));
         page.Children.Add(Ui.Card(infoStack, 15));
+
+        var custodyPanel = new StackPanel();
+        custodyPanel.Children.Add(Ui.TitleBlock("Chain of custody", "Record receipt condition, storage, and each documented handoff."));
+        custodyPanel.Children.Add(Ui.Divider());
+        if (custody is null) custodyPanel.Children.Add(Ui.Notice("No custody record", "This older sample has no custody metadata. Add a handoff event to begin recording movements.", "warning"));
+        else
+        {
+            custodyPanel.Children.Add(Ui.Text($"Container: {custody.ContainerCondition}  ·  Seal: {custody.SealCondition}", 9, Ui.Ink, FontWeights.SemiBold));
+            custodyPanel.Children.Add(Ui.Text($"Storage: {custody.StorageCondition}  ·  Location: {custody.StorageLocation}", 8, Ui.Muted));
+            foreach (var custodyEvent in custody.Events.OrderByDescending(x => x.At).Take(8))
+            {
+                var eventText = Ui.Text($"{custodyEvent.At:yyyy-MM-dd HH:mm}  ·  {custodyEvent.Actor}  ·  {custodyEvent.Action}  ·  {custodyEvent.FromLocation} to {custodyEvent.ToLocation}  ·  {custodyEvent.Condition}  ·  {custodyEvent.Notes}", 8, Ui.Muted);
+                eventText.TextWrapping = TextWrapping.Wrap; custodyPanel.Children.Add(eventText);
+            }
+        }
+        var transfer = Ui.Button("+ Record custody handoff", true); transfer.Margin = new Thickness(0, 8, 0, 0); transfer.HorizontalAlignment = HorizontalAlignment.Left;
+        transfer.Click += (_, _) =>
+        {
+            var current = custody ?? new SampleCustodyRecord { SampleKey = sample.Key, ReceivedBy = currentActor, ReceivedAt = sample.CreatedAt, ContainerCondition = "Not recorded", SealCondition = "Not recorded", StorageCondition = "Not recorded" };
+            var dialog = new CustodyEventWindow(current, currentActor) { Owner = Window.GetWindow(this) };
+            if (dialog.ShowDialog() == true && dialog.Result is not null) saveCustodyAction(current, dialog.Result);
+        };
+        custodyPanel.Children.Add(transfer);
+        page.Children.Add(Ui.Card(custodyPanel, 14));
 
         var columns = new Grid(); columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) }); columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(.8, GridUnitType.Star) });
         var left = new StackPanel();
@@ -94,15 +140,13 @@ public sealed class SampleDetailView : UserControl
         reviewPanel.Children.Add(Ui.Divider());
         peerReviewStatus = Ui.Text(sample.PeerReviewedAt is null ? "Not peer reviewed. Any result edit clears the review timestamp." : $"Reviewed by {sample.PeerReviewer} on {sample.PeerReviewedAt:yyyy-MM-dd HH:mm}.", 9, sample.PeerReviewedAt is null ? Ui.Brush("#9A6B27") : Ui.Brush("#288467"));
         reviewPanel.Children.Add(peerReviewStatus);
-        var reviewerBox = Ui.Input(sample.PeerReviewer, "Reviewer name");
+        var reviewerBox = Ui.Input(currentActor, "Active Windows account"); reviewerBox.IsReadOnly = true;
         var reviewNotesBox = Ui.Input(sample.PeerReviewNotes); reviewNotesBox.AcceptsReturn = true; reviewNotesBox.Height = 58; reviewNotesBox.TextWrapping = TextWrapping.Wrap; reviewNotesBox.VerticalContentAlignment = VerticalAlignment.Top;
-        reviewPanel.Children.Add(Ui.FormField("Reviewer", reviewerBox));
+        reviewPanel.Children.Add(Ui.FormField("Reviewer (active Windows account)", reviewerBox));
         reviewPanel.Children.Add(Ui.FormField("Review notes", reviewNotesBox));
         var reviewButton = Ui.Button("Record peer review", true); reviewButton.Margin = new Thickness(0, 8, 0, 0);
         reviewButton.Click += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(reviewerBox.Text))
-            { MessageBox.Show(Window.GetWindow(this), "Enter the reviewer name before recording a peer review.", "Reviewer required", MessageBoxButton.OK, MessageBoxImage.Information); reviewerBox.Focus(); return; }
             peerReviewAction(sample, reviewerBox.Text.Trim(), reviewNotesBox.Text.Trim());
         };
         reviewPanel.Children.Add(reviewButton);
@@ -130,6 +174,10 @@ public sealed class SampleDetailView : UserControl
     private FrameworkElement CreateTestCard(TestEntry entry)
     {
         var definition = TestCatalog.Get(entry.TestId);
+        var controlledMethod = methods.FirstOrDefault(x => x.TestId.Equals(entry.TestId, StringComparison.OrdinalIgnoreCase));
+        var methodCurrent = controlledMethod?.Status == "Controlled" && controlledMethod.ReviewDueAt.HasValue && controlledMethod.ReviewDueAt.Value.Date >= DateTime.Today;
+        if (string.IsNullOrWhiteSpace(entry.MethodRevision) && methodCurrent) entry.MethodRevision = controlledMethod!.Revision;
+        if (string.IsNullOrWhiteSpace(entry.Performer)) entry.Performer = sample.Analyst;
         var stack = new StackPanel();
         var header = new Grid(); header.ColumnDefinitions.Add(new ColumnDefinition()); header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var heading = new StackPanel(); heading.Children.Add(Ui.Text(definition.Name, 11, Ui.Ink, FontWeights.SemiBold));
@@ -137,6 +185,8 @@ public sealed class SampleDetailView : UserControl
         heading.Children.Add(method); header.Children.Add(heading);
         var statusBorder = Ui.Badge(DecisionEngine.StateLabel(DecisionEngine.GetTestState(entry)), DecisionEngine.GetTestState(entry)); statusBorder.VerticalAlignment = VerticalAlignment.Top; Grid.SetColumn(statusBorder, 1); header.Children.Add(statusBorder);
         stack.Children.Add(header); stack.Children.Add(Ui.Text(definition.Purpose, 8, Ui.Muted));
+        if (!methodCurrent) stack.Children.Add(Ui.Notice("Controlled revision needs review", controlledMethod?.Status == "Controlled" ? "The method review due date has passed or is missing. Confirm the current approved SOP and revision before use." : "No currently controlled lab revision is registered for this method. Confirm the approved SOP and revision before performing the test.", "warning"));
+        else stack.Children.Add(Ui.Text($"Lab controlled revision: {controlledMethod!.Revision}  ·  SOP {controlledMethod.ControlledSopReference}  ·  Review due {controlledMethod.ReviewDueAt:yyyy-MM-dd}", 8, Ui.Teal));
 
         var measurementGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
         measurementGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
@@ -165,6 +215,18 @@ public sealed class SampleDetailView : UserControl
         trace.Children.Add(Ui.FormField("Performed by", performer)); trace.Children.Add(Ui.FormField("Instrument ID", instrument)); trace.Children.Add(Ui.FormField("Method review", methodRevision));
         BindText(performer, x => entry.Performer = x); BindText(instrument, x => entry.InstrumentId = x); BindText(methodRevision, x => entry.MethodRevision = x);
         stack.Children.Add(trace);
+        var instrumentStatus = Ui.Text("", 8, Ui.Muted); instrumentStatus.Margin = new Thickness(2, 0, 0, 0);
+        void RefreshInstrumentStatus()
+        {
+            if (string.IsNullOrWhiteSpace(instrument.Text)) { instrumentStatus.Text = "Record the instrument ID used for traceability."; instrumentStatus.Foreground = Ui.Muted; return; }
+            var registered = instruments.FirstOrDefault(x => x.InstrumentId.Equals(instrument.Text.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (registered is null) { instrumentStatus.Text = "Instrument ID is not in the local register."; instrumentStatus.Foreground = Ui.Brush("#A56E27"); return; }
+            if (registered.Status != "Active") { instrumentStatus.Text = $"Instrument status: {registered.Status}. Review before relying on this result."; instrumentStatus.Foreground = Ui.Brush("#A94D48"); return; }
+            if (!registered.LastCalibratedAt.HasValue || !registered.CalibrationDueAt.HasValue) { instrumentStatus.Text = "Calibration record is incomplete. Verify current calibration status before relying on this result."; instrumentStatus.Foreground = Ui.Brush("#A56E27"); return; }
+            if (registered.CalibrationDueAt.HasValue && registered.CalibrationDueAt.Value.Date < DateTime.Today) { instrumentStatus.Text = "Calibration is overdue. Review the instrument record and quality procedure."; instrumentStatus.Foreground = Ui.Brush("#A94D48"); return; }
+            instrumentStatus.Text = $"Registered instrument · calibration due {registered.CalibrationDueAt?.ToString("yyyy-MM-dd") ?? "date not recorded"}."; instrumentStatus.Foreground = Ui.Teal;
+        }
+        instrument.TextChanged += (_, _) => RefreshInstrumentStatus(); RefreshInstrumentStatus(); stack.Children.Add(instrumentStatus);
         if (entry.CompletedAt is not null) stack.Children.Add(Ui.Text($"Result entry completed: {entry.CompletedAt:yyyy-MM-dd HH:mm}", 8, Ui.Muted));
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
         var methodButton = Ui.Button("Method brief  →"); methodButton.Background = Brushes.Transparent; methodButton.Foreground = Ui.Teal; methodButton.Padding = new Thickness(0, 3, 0, 3); methodButton.Click += (_, _) => new TestMethodWindow(definition) { Owner = Window.GetWindow(this) }.ShowDialog(); actions.Children.Add(methodButton);
@@ -293,7 +355,7 @@ public sealed class CalculatorsView : UserControl
         page.Children.Add(Ui.Notice("Before use", "Verify units, reference temperature, and test method. These are screening calculations, not process-control data or operating recipes.", "warning"));
         var grid = new UniformGrid { Columns = 2 };
         grid.Children.Add(ApiCard()); grid.Children.Add(TanCard()); grid.Children.Add(ViscosityCard()); grid.Children.Add(MaterialBalanceCard()); grid.Children.Add(BlendCard());
-        grid.Children.Add(RepeatabilityCard());
+        grid.Children.Add(RepeatabilityCard()); grid.Children.Add(UncertaintyCard());
         page.Children.Add(grid); Content = page;
     }
 
@@ -323,6 +385,33 @@ public sealed class CalculatorsView : UserControl
         };
         body.Children.Add(calculate);
         body.Children.Add(Ui.Notice("QC interpretation", "These descriptive statistics do not define repeatability limits or acceptance criteria. Compare with the method precision statement and your laboratory QC plan.", "warning"));
+        return Ui.Card(body, 15);
+    }
+
+    private static FrameworkElement UncertaintyCard()
+    {
+        var body = CalculatorHeader("07", "Measurement uncertainty estimate", "Combine repeatability, calibration, and instrument resolution inputs in a transparent screening estimate.");
+        var repeatability = Ui.Input(); var count = Ui.Input("3"); var calibration = Ui.Input("0"); var resolution = Ui.Input("0"); var factor = Ui.Input("2");
+        var fields = new UniformGrid { Columns = 2, Margin = new Thickness(0, 10, 0, 0) };
+        fields.Children.Add(Ui.FormField("Repeatability SD, same unit", repeatability, "Standard deviation from replicate readings."));
+        fields.Children.Add(Ui.FormField("Replicate count n", count));
+        fields.Children.Add(Ui.FormField("Calibration standard uncertainty", calibration, "Enter standard uncertainty, not expanded uncertainty."));
+        fields.Children.Add(Ui.FormField("Instrument resolution step", resolution, "Uniform resolution uncertainty is estimated as step / sqrt(12)."));
+        fields.Children.Add(Ui.FormField("Coverage factor k", factor, "Use the factor defined by the lab uncertainty procedure."));
+        body.Children.Add(fields);
+        var output = Ui.Text("Enter values in one consistent unit to estimate combined and expanded uncertainty.", 9, Ui.Muted); output.Margin = new Thickness(0, 9, 0, 0); body.Children.Add(output);
+        var calculate = Ui.Button("Calculate uncertainty estimate"); calculate.Margin = new Thickness(0, 8, 0, 0); calculate.Click += (_, _) =>
+        {
+            if (!TryNumber(repeatability.Text, out var s) || s < 0 || !int.TryParse(count.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) || n < 1 || !TryNumber(calibration.Text, out var ucal) || ucal < 0 || !TryNumber(resolution.Text, out var step) || step < 0 || !TryNumber(factor.Text, out var k) || k <= 0)
+            { output.Text = "Enter finite, non-negative uncertainty inputs, n ≥ 1, and k > 0."; return; }
+            var typeA = s / Math.Sqrt(n); var resolutionUncertainty = step / Math.Sqrt(12);
+            var combined = Math.Sqrt(typeA * typeA + ucal * ucal + resolutionUncertainty * resolutionUncertainty);
+            var expanded = k * combined;
+            if (!double.IsFinite(expanded)) { output.Text = "The result is outside the valid numeric range. Check the inputs."; return; }
+            output.Text = $"Type A standard uncertainty = {typeA:0.######}  |  Combined standard uncertainty = {combined:0.######}  |  Expanded uncertainty U = k × uc = {expanded:0.######} (k = {k:G})";
+        };
+        body.Children.Add(calculate);
+        body.Children.Add(Ui.Notice("Interpretation", "This simplified combination assumes independent, correctly characterized inputs in the same unit. It does not select an uncertainty model, distribution, coverage probability, or reporting rule. Follow the validated method and laboratory uncertainty budget.", "warning"));
         return Ui.Card(body, 15);
     }
 
@@ -459,3 +548,4 @@ public sealed class CalculatorsView : UserControl
         return (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number) || double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out number)) && double.IsFinite(number);
     }
 }
+

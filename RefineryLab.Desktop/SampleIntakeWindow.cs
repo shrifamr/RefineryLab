@@ -10,10 +10,16 @@ public sealed class SampleIntakeWindow : Window
     private readonly TextBox sourceBox = Ui.Input();
     private readonly TextBox analystBox = Ui.Input();
     private readonly TextBox notesBox = Ui.Input();
+    private readonly TextBox receivedByBox = Ui.Input();
+    private readonly TextBox storageLocationBox = Ui.Input();
+    private readonly ComboBox containerConditionBox = new();
+    private readonly ComboBox sealConditionBox = new();
+    private readonly ComboBox storageConditionBox = new();
     private readonly ComboBox typeBox = new();
     private readonly ComboBox purposeBox = new();
     private readonly ComboBox profileBox = new();
     private readonly DatePicker datePicker = new() { SelectedDate = DateTime.Today, Padding = new Thickness(6), BorderBrush = Ui.Brush("#DDE5E8") };
+    private readonly DatePicker receivedDatePicker = new() { SelectedDate = DateTime.Today, Padding = new Thickness(6), BorderBrush = Ui.Brush("#DDE5E8") };
     private readonly StackPanel checkList = new();
     private readonly Dictionary<string, CheckBox> checkboxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SpecificationProfile> profiles;
@@ -21,11 +27,14 @@ public sealed class SampleIntakeWindow : Window
     private readonly TextBlock profileHint = Ui.Text("No specification profile", 8, Ui.Muted);
     private string previousType = "";
     public SampleRecord? Result { get; private set; }
+    public SampleCustodyRecord? CustodyRecord { get; private set; }
 
-    public SampleIntakeWindow(IEnumerable<SpecificationProfile> profiles, IEnumerable<string> existingIds)
+    public SampleIntakeWindow(IEnumerable<SpecificationProfile> profiles, IEnumerable<string> existingIds, string? currentWindowsAccount = null)
     {
         this.profiles = profiles.ToList();
         this.existingIds = existingIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        analystBox.Text = Environment.UserName;
+        receivedByBox.Text = currentWindowsAccount ?? Environment.UserName;
         Title = "Sample Intake | RefineryLab"; Width = 720; Height = 790; MinHeight = 680; MinWidth = 640;
         WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = Ui.Canvas; FlowDirection = FlowDirection.LeftToRight;
         FontFamily = new FontFamily("Segoe UI");
@@ -36,6 +45,9 @@ public sealed class SampleIntakeWindow : Window
         purposeBox.Items.Add(new ComboBoxItem { Content = "Final product review", Tag = "final" });
         purposeBox.Items.Add(new ComboBoxItem { Content = "Result investigation", Tag = "investigation" });
         purposeBox.SelectedIndex = 0;
+        AddOptions(containerConditionBox, "Acceptable", "Damaged", "Leaking", "Contaminated", "Other", "Unknown");
+        AddOptions(sealConditionBox, "Intact", "Broken", "Not applicable", "Unknown");
+        AddOptions(storageConditionBox, "Ambient", "Refrigerated", "Frozen", "Protected from light", "Per method", "Other / specify", "Unknown");
         profileBox.SelectionChanged += (_, _) => UpdateProfileHint();
         notesBox.AcceptsReturn = true; notesBox.Height = 52; notesBox.TextWrapping = TextWrapping.Wrap; notesBox.VerticalContentAlignment = VerticalAlignment.Top;
 
@@ -55,7 +67,7 @@ public sealed class SampleIntakeWindow : Window
         var body = new StackPanel();
         var form = new Grid();
         form.ColumnDefinitions.Add(new ColumnDefinition()); form.ColumnDefinitions.Add(new ColumnDefinition());
-        for (int i = 0; i < 4; i++) form.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < 7; i++) form.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         AddField(form, "Sample ID *", idBox, 0, 0, "Unique ID, for example RL-26-001");
         AddField(form, "Sample type *", typeBox, 0, 1);
         AddField(form, "Source / stream", sourceBox, 1, 0, "For example, Crude Tank T-101");
@@ -64,6 +76,12 @@ public sealed class SampleIntakeWindow : Window
         AddField(form, "Analyst / receiver", analystBox, 2, 1);
         AddField(form, "Specification profile (optional)", profileBox, 3, 0, "Limits are copied into the sample record as a fixed snapshot.");
         Grid.SetColumnSpan(form.Children[^1], 2);
+        AddField(form, "Received date", receivedDatePicker, 4, 0);
+        AddField(form, "Received by (Windows user)", receivedByBox, 4, 1);
+        AddField(form, "Container condition", containerConditionBox, 5, 0);
+        AddField(form, "Seal condition", sealConditionBox, 5, 1);
+        AddField(form, "Storage condition", storageConditionBox, 6, 0);
+        AddField(form, "Storage location", storageLocationBox, 6, 1);
         body.Children.Add(form);
         body.Children.Add(profileHint);
         var notesField = Ui.FormField("Intake notes", notesBox, "Container condition, temperature, or other sample observations."); notesField.Margin = new Thickness(0, 10, 0, 8); body.Children.Add(notesField);
@@ -163,6 +181,26 @@ public sealed class SampleIntakeWindow : Window
             SpecificationSnapshot = profile?.Limits.Select(CopyLimit).ToList() ?? []
         };
         foreach (var entry in sample.Tests) ApplyProfileLimits(sample, entry);
+        var receivedAt = (receivedDatePicker.SelectedDate ?? DateTime.Today).Date.Add(DateTime.Now.TimeOfDay);
+        CustodyRecord = new SampleCustodyRecord
+        {
+            SampleKey = sample.Key,
+            ReceivedAt = receivedAt,
+            ReceivedBy = receivedByBox.Text.Trim(),
+            ContainerCondition = SelectedValue(containerConditionBox),
+            SealCondition = SelectedValue(sealConditionBox),
+            StorageCondition = SelectedValue(storageConditionBox),
+            StorageLocation = storageLocationBox.Text.Trim(),
+            Events = [new ChainCustodyEvent
+            {
+                At = receivedAt,
+                Actor = receivedByBox.Text.Trim(),
+                Action = "Sample received",
+                ToLocation = storageLocationBox.Text.Trim(),
+                Condition = $"Container: {SelectedValue(containerConditionBox)}; seal: {SelectedValue(sealConditionBox)}; storage: {SelectedValue(storageConditionBox)}",
+                Notes = notesBox.Text.Trim()
+            }]
+        };
         sample.History.Add(new SampleAuditEvent { Actor = analystBox.Text.Trim(), Action = "Sample received", Details = $"Created sample record {sample.SampleId} with {sample.Tests.Count} planned tests." });
         Result = sample;
         DialogResult = true;
@@ -176,4 +214,13 @@ public sealed class SampleIntakeWindow : Window
     }
 
     public static SpecificationLimit CopyLimit(SpecificationLimit limit) => new() { TestId = limit.TestId, FieldKey = limit.FieldKey, Minimum = limit.Minimum, Maximum = limit.Maximum };
+
+    private static void AddOptions(ComboBox combo, params string[] options)
+    {
+        foreach (var option in options) combo.Items.Add(option);
+        combo.SelectedIndex = 0;
+    }
+
+    private static string SelectedValue(ComboBox combo) => combo.SelectedItem?.ToString() ?? "Unknown";
 }
+

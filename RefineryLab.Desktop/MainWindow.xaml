@@ -38,6 +38,9 @@
                     <Button x:Name="NavProfiles" Tag="profiles" Style="{StaticResource SideNavButton}" Click="Navigation_Click">
                         <StackPanel Orientation="Horizontal"><TextBlock Text="▧" FontSize="17" Width="27"/><TextBlock Text="Specifications" VerticalAlignment="Center"/></StackPanel>
                     </Button>
+                    <Button x:Name="NavOperations" Tag="operations" Style="{StaticResource SideNavButton}" Click="Navigation_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="◉" FontSize="17" Width="27"/><TextBlock Text="Lab Operations" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom">
                     <Border Background="#183647" BorderBrush="#274555" BorderThickness="1" CornerRadius="10" Padding="11" Margin="0,10,0,17">
@@ -47,7 +50,7 @@
                         </StackPanel>
                     </Border>
                     <StackPanel Orientation="Horizontal" Margin="7,0"><Ellipse Width="7" Height="7" Fill="#53C5A2" Margin="0,0,7,0"/><TextBlock Text="Data stays on this device" FontSize="9" Foreground="#8199A6"/></StackPanel>
-                    <TextBlock Text="RefineryLab  •  v2.0.0" FontSize="8" Foreground="#617E8D" Margin="7,11,0,0" FlowDirection="LeftToRight" HorizontalAlignment="Left"/>
+                    <TextBlock Text="RefineryLab  •  v2.1.0" FontSize="8" Foreground="#617E8D" Margin="7,11,0,0" FlowDirection="LeftToRight" HorizontalAlignment="Left"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -78,3 +81,4 @@
         </Grid>
     </Grid>
 </Window>
+

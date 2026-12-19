@@ -11,8 +11,10 @@ public sealed class LocalRepository
     private readonly string folder;
     private readonly string filePath;
     private readonly string profilePath;
+    private readonly string operationsPath;
     private bool samplesRecoveredFromBackup;
     private bool profilesRecoveredFromBackup;
+    private bool operationsRecoveredFromBackup;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
 
     public LocalRepository()
@@ -23,6 +25,7 @@ public sealed class LocalRepository
             : Path.GetFullPath(configuredFolder);
         filePath = Path.Combine(folder, "samples.json");
         profilePath = Path.Combine(folder, "specification-profiles.json");
+        operationsPath = Path.Combine(folder, "lab-operations.json");
         Directory.CreateDirectory(folder);
     }
 
@@ -59,6 +62,21 @@ public sealed class LocalRepository
         EnsureUnique(profiles.Select(x => x.Name), "specification profile names");
         ValidateProfiles(profiles);
         return profiles;
+    }
+
+    public LabOperationsData LoadOperations()
+    {
+        var operations = ReadWithBackup<LabOperationsData>(operationsPath, ref operationsRecoveredFromBackup, "laboratory operations") ?? new();
+        operations.CustodyRecords ??= [];
+        operations.AuditTrail ??= [];
+        operations.Instruments ??= [];
+        operations.Methods ??= [];
+        operations.QualityControlRecords ??= [];
+        operations.Tasks ??= [];
+        operations.UserRoles ??= [];
+        foreach (var custody in operations.CustodyRecords) custody.Events ??= [];
+        ValidateOperations(operations);
+        return operations;
     }
 
     private T? ReadWithBackup<T>(string path, ref bool recovered, string label)
@@ -115,6 +133,13 @@ public sealed class LocalRepository
         profilesRecoveredFromBackup = false;
     }
 
+    public void SaveOperations(LabOperationsData operations)
+    {
+        ValidateOperations(operations);
+        WriteAtomic(operationsPath, operations, operationsRecoveredFromBackup);
+        operationsRecoveredFromBackup = false;
+    }
+
     private void WriteAtomic<T>(string path, T data, bool recoveredFromBackup)
     {
         Directory.CreateDirectory(folder);
@@ -128,9 +153,9 @@ public sealed class LocalRepository
         else File.Move(tempPath, path);
     }
 
-    public static string WorkspaceBackupJson(IReadOnlyCollection<SampleRecord> samples, IReadOnlyCollection<SpecificationProfile> profiles)
+    public static string WorkspaceBackupJson(IReadOnlyCollection<SampleRecord> samples, IReadOnlyCollection<SpecificationProfile> profiles, LabOperationsData? operations = null)
     {
-        var backup = new WorkspaceBackup { Samples = samples.ToList(), SpecificationProfiles = profiles.ToList(), ExportedAt = DateTime.Now };
+        var backup = new WorkspaceBackup { Samples = samples.ToList(), SpecificationProfiles = profiles.ToList(), Operations = operations ?? new(), ExportedAt = DateTime.Now };
         backup.ChecksumSha256 = ComputeBackupChecksum(backup);
         return JsonSerializer.Serialize(backup, JsonOptions);
     }
@@ -138,32 +163,169 @@ public sealed class LocalRepository
     public static WorkspaceBackup ParseWorkspaceBackup(string json)
     {
         var backup = JsonSerializer.Deserialize<WorkspaceBackup>(json, JsonOptions) ?? throw new InvalidDataException("The workspace backup is empty or invalid.");
-        if (backup.SchemaVersion is not (1 or 2)) throw new InvalidDataException($"Unsupported workspace backup schema version: {backup.SchemaVersion}.");
+        if (backup.SchemaVersion is not (1 or 2 or 3)) throw new InvalidDataException($"Unsupported workspace backup schema version: {backup.SchemaVersion}.");
         if (backup.SchemaVersion >= 2 && (string.IsNullOrWhiteSpace(backup.ChecksumSha256) || !CryptographicOperations.FixedTimeEquals(
             Convert.FromHexString(backup.ChecksumSha256), Convert.FromHexString(ComputeBackupChecksum(backup)))))
             throw new InvalidDataException("Workspace backup checksum verification failed. The file may be damaged or modified.");
         backup.Samples ??= [];
         backup.SpecificationProfiles ??= [];
+        backup.Operations ??= new();
+        backup.Operations.CustodyRecords ??= [];
+        backup.Operations.AuditTrail ??= [];
+        backup.Operations.Instruments ??= [];
+        backup.Operations.Methods ??= [];
+        backup.Operations.QualityControlRecords ??= [];
+        backup.Operations.Tasks ??= [];
+        backup.Operations.UserRoles ??= [];
+        foreach (var custody in backup.Operations.CustodyRecords) custody.Events ??= [];
         if (backup.Samples.Any(x => x is null) || backup.SpecificationProfiles.Any(x => x is null)) throw new InvalidDataException("The backup contains an empty record.");
         foreach (var sample in backup.Samples) { sample.Tests ??= []; sample.History ??= []; sample.SpecificationSnapshot ??= []; foreach (var entry in sample.Tests) { if (entry is null) throw new InvalidDataException("The backup contains an empty test record."); entry.Results ??= new(StringComparer.OrdinalIgnoreCase); entry.Specifications ??= new(StringComparer.OrdinalIgnoreCase); } }
         foreach (var profile in backup.SpecificationProfiles) profile.Limits ??= [];
         EnsureUnique(backup.Samples.Select(x => x.SampleId), "sample IDs in backup");
         EnsureUnique(backup.SpecificationProfiles.Select(x => x.Name), "specification profile names in backup");
-        ValidateSamples(backup.Samples); ValidateProfiles(backup.SpecificationProfiles);
+        ValidateSamples(backup.Samples); ValidateProfiles(backup.SpecificationProfiles); ValidateOperations(backup.Operations);
         return backup;
     }
 
     private static string ComputeBackupChecksum(WorkspaceBackup backup)
     {
+        if (backup.SchemaVersion == 2)
+        {
+            var legacy = new WorkspaceBackupV2
+            {
+                SchemaVersion = backup.SchemaVersion,
+                ExportedAt = backup.ExportedAt,
+                Samples = backup.Samples ?? [],
+                SpecificationProfiles = backup.SpecificationProfiles ?? [],
+                ChecksumSha256 = ""
+            };
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(legacy, JsonOptions))));
+        }
         var unsigned = new WorkspaceBackup
         {
             SchemaVersion = backup.SchemaVersion,
             ExportedAt = backup.ExportedAt,
             Samples = backup.Samples ?? [],
             SpecificationProfiles = backup.SpecificationProfiles ?? [],
+            Operations = backup.Operations ?? new(),
             ChecksumSha256 = ""
         };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(unsigned, JsonOptions))));
+    }
+
+    private sealed class WorkspaceBackupV2
+    {
+        public int SchemaVersion { get; set; }
+        public DateTime ExportedAt { get; set; }
+        public List<SampleRecord> Samples { get; set; } = [];
+        public List<SpecificationProfile> SpecificationProfiles { get; set; } = [];
+        public string ChecksumSha256 { get; set; } = "";
+    }
+
+    public static AuditTrailEntry AppendAuditEvent(LabOperationsData operations, string actor, Guid? sampleKey, string sampleId, string action, string field = "", string previousValue = "", string newValue = "")
+    {
+        var entry = new AuditTrailEntry
+        {
+            AtUtc = DateTime.UtcNow,
+            Actor = actor,
+            SampleKey = sampleKey,
+            SampleId = sampleId,
+            Action = action,
+            Field = field,
+            PreviousValue = previousValue,
+            NewValue = newValue,
+            PreviousHash = operations.AuditTrail.LastOrDefault()?.Hash ?? ""
+        };
+        entry.Hash = ComputeAuditHash(entry);
+        operations.AuditTrail.Add(entry);
+        return entry;
+    }
+
+    private static string ComputeAuditHash(AuditTrailEntry entry)
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new[]
+        {
+            entry.Key.ToString("N"), entry.AtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture), entry.Actor,
+            entry.SampleKey?.ToString("N") ?? "", entry.SampleId, entry.Action, entry.Field, entry.PreviousValue, entry.NewValue, entry.PreviousHash
+        });
+        return Convert.ToHexString(SHA256.HashData(payload));
+    }
+
+    private static void ValidateOperations(LabOperationsData operations)
+    {
+        EnsureUnique(operations.CustodyRecords.Select(x => x.SampleKey.ToString("N")), "sample custody records");
+        EnsureUnique(operations.Instruments.Select(x => x.InstrumentId), "instrument IDs");
+        EnsureUnique(operations.UserRoles.Select(x => x.WindowsAccount), "Windows accounts");
+        var keys = new HashSet<Guid>();
+        foreach (var instrument in operations.Instruments)
+        {
+            if (instrument.Key == Guid.Empty || !keys.Add(instrument.Key) || string.IsNullOrWhiteSpace(instrument.InstrumentId) || string.IsNullOrWhiteSpace(instrument.Name))
+                throw new InvalidDataException("Each instrument needs a unique internal ID, instrument ID, and name.");
+            if (instrument.LastCalibratedAt.HasValue && instrument.CalibrationDueAt.HasValue && instrument.CalibrationDueAt.Value < instrument.LastCalibratedAt.Value)
+                throw new InvalidDataException($"Calibration due date precedes the last calibration for instrument {instrument.InstrumentId}.");
+            if (instrument.Status is not ("Active" or "Out of service" or "Retired")) throw new InvalidDataException($"Unknown instrument status for {instrument.InstrumentId}.");
+        }
+
+        keys.Clear();
+        var registeredTests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var method in operations.Methods)
+        {
+            if (method.Key == Guid.Empty || !keys.Add(method.Key) || !TestCatalog.All.Any(x => x.Id.Equals(method.TestId, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("A controlled-method register entry has an invalid or duplicate test ID.");
+            if (!registeredTests.Add(method.TestId)) throw new InvalidDataException($"More than one controlled-method entry exists for test {method.TestId}.");
+            if (method.Status is not ("Controlled" or "Draft" or "Needs review" or "Retired")) throw new InvalidDataException($"Unknown controlled-method status for {method.TestId}.");
+            if (method.Status == "Controlled" && (string.IsNullOrWhiteSpace(method.Revision) || string.IsNullOrWhiteSpace(method.ControlledSopReference) || method.ReviewDueAt is null))
+                throw new InvalidDataException($"Controlled method {method.TestId} needs a revision, SOP reference, and review due date.");
+        }
+
+        keys.Clear();
+        foreach (var record in operations.QualityControlRecords)
+        {
+            var test = TestCatalog.All.FirstOrDefault(x => x.Id.Equals(record.TestId, StringComparison.OrdinalIgnoreCase));
+            if (record.Key == Guid.Empty || !keys.Add(record.Key) || test is null || !test.Fields.Any(x => x.Key.Equals(record.FieldKey, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("A QC record has an invalid or duplicate test property.");
+            if (!double.IsFinite(record.Result) || !double.IsFinite(record.Target) || !double.IsFinite(record.LowerControlLimit) || !double.IsFinite(record.UpperControlLimit) || record.LowerControlLimit > record.Target || record.Target > record.UpperControlLimit)
+                throw new InvalidDataException("A QC result or control limit is invalid.");
+        }
+
+        keys.Clear();
+        foreach (var task in operations.Tasks)
+        {
+            if (task.Key == Guid.Empty || !keys.Add(task.Key) || string.IsNullOrWhiteSpace(task.Title)) throw new InvalidDataException("Each lab task needs a unique internal ID and title.");
+            if (task.Status is not ("Open" or "In progress" or "Completed" or "Cancelled")) throw new InvalidDataException($"Unknown task status for {task.Title}.");
+            if (task.Priority is not ("Low" or "Normal" or "High" or "Urgent")) throw new InvalidDataException($"Unknown task priority for {task.Title}.");
+        }
+
+        foreach (var role in operations.UserRoles)
+        {
+            if (string.IsNullOrWhiteSpace(role.WindowsAccount) || string.IsNullOrWhiteSpace(role.DisplayName)) throw new InvalidDataException("Each user role needs a Windows account and display name.");
+            if (role.Role is not ("Administrator" or "Reviewer" or "Analyst")) throw new InvalidDataException($"Unknown role for Windows account {role.WindowsAccount}.");
+        }
+
+        var previousHash = "";
+        var auditKeys = new HashSet<Guid>();
+        foreach (var entry in operations.AuditTrail)
+        {
+            if (entry.Key == Guid.Empty || !auditKeys.Add(entry.Key) || string.IsNullOrWhiteSpace(entry.Hash) || string.IsNullOrWhiteSpace(entry.Actor) || string.IsNullOrWhiteSpace(entry.Action) || !string.Equals(entry.PreviousHash, previousHash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The audit trail contains a broken or duplicated hash-chain link.");
+            string expected;
+            try { expected = ComputeAuditHash(entry); }
+            catch (Exception ex) when (ex is ArgumentException or FormatException) { throw new InvalidDataException("The audit trail contains an invalid event.", ex); }
+            try
+            {
+                if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(entry.Hash), Convert.FromHexString(expected)))
+                    throw new InvalidDataException("Audit trail integrity verification failed. The file may have been modified or damaged.");
+            }
+            catch (FormatException ex) { throw new InvalidDataException("The audit trail contains an invalid integrity hash.", ex); }
+            previousHash = entry.Hash;
+        }
+
+        foreach (var custody in operations.CustodyRecords)
+        {
+            if (custody.SampleKey == Guid.Empty) throw new InvalidDataException("A custody record is missing its sample key.");
+            foreach (var custodyEvent in custody.Events)
+                if (custodyEvent.At == default || string.IsNullOrWhiteSpace(custodyEvent.Action)) throw new InvalidDataException("A custody event is incomplete.");
+        }
     }
 
     private static void ValidateSamples(IEnumerable<SampleRecord> samples)
@@ -220,9 +382,9 @@ public sealed class LocalRepository
         }
     }
 
-    public static string SampleCsv(SampleRecord sample)
+    public static string SampleCsv(SampleRecord sample, SampleCustodyRecord? custody = null)
     {
-        var rows = new List<string> { "Sample ID,Sample type,Source,Test,Field,Result,Unit,Minimum,Maximum,Status,Method,Performer,Instrument ID,Method revision,Completed at,Peer reviewer,Peer reviewed at,Peer review notes" };
+        var rows = new List<string> { "Sample ID,Sample type,Source,Received at,Received by,Container condition,Seal condition,Storage condition,Storage location,Test,Field,Result,Unit,Minimum,Maximum,Status,Method,Performer,Instrument ID,Method revision,Completed at,Peer reviewer,Peer reviewed at,Peer review notes" };
         foreach (var entry in sample.Tests)
         {
             var test = TestCatalog.Get(entry.TestId);
@@ -232,7 +394,9 @@ public sealed class LocalRepository
                 entry.Specifications.TryGetValue(field.Key, out var spec);
                 rows.Add(string.Join(",", new[]
                 {
-                    CsvText(sample.SampleId), CsvText(SampleTypes.NameOf(sample.TypeId)), CsvText(sample.Source), CsvText(test.Name), CsvText(field.Label),
+                    CsvText(sample.SampleId), CsvText(SampleTypes.NameOf(sample.TypeId)), CsvText(sample.Source),
+                    Csv(custody?.ReceivedAt.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? ""), CsvText(custody?.ReceivedBy ?? ""),
+                    CsvText(custody?.ContainerCondition ?? ""), CsvText(custody?.SealCondition ?? ""), CsvText(custody?.StorageCondition ?? ""), CsvText(custody?.StorageLocation ?? ""), CsvText(test.Name), CsvText(field.Label),
                     Csv(result?.ToString("G", System.Globalization.CultureInfo.InvariantCulture) ?? ""), Csv(field.Unit),
                     Csv(spec?.Minimum?.ToString("G", System.Globalization.CultureInfo.InvariantCulture) ?? ""),
                     Csv(spec?.Maximum?.ToString("G", System.Globalization.CultureInfo.InvariantCulture) ?? ""),
@@ -245,13 +409,14 @@ public sealed class LocalRepository
         return "\uFEFF" + string.Join(Environment.NewLine, rows);
     }
 
-    public static string SamplesCsv(IReadOnlyCollection<SampleRecord> samples)
+    public static string SamplesCsv(IReadOnlyCollection<SampleRecord> samples, IReadOnlyCollection<SampleCustodyRecord>? custodyRecords = null)
     {
-        const string header = "Sample ID,Sample type,Source,Test,Field,Result,Unit,Minimum,Maximum,Status,Method,Performer,Instrument ID,Method revision,Completed at,Peer reviewer,Peer reviewed at,Peer review notes";
+        const string header = "Sample ID,Sample type,Source,Received at,Received by,Container condition,Seal condition,Storage condition,Storage location,Test,Field,Result,Unit,Minimum,Maximum,Status,Method,Performer,Instrument ID,Method revision,Completed at,Peer reviewer,Peer reviewed at,Peer review notes";
         var rows = new List<string> { header };
         foreach (var sample in samples.OrderBy(x => x.SampleId, StringComparer.OrdinalIgnoreCase))
         {
-            var csv = SampleCsv(sample).TrimStart('\uFEFF');
+            var custody = custodyRecords?.FirstOrDefault(x => x.SampleKey == sample.Key);
+            var csv = SampleCsv(sample, custody).TrimStart('\uFEFF');
             rows.AddRange(csv.Split([Environment.NewLine], StringSplitOptions.RemoveEmptyEntries).Skip(1));
         }
         return "\uFEFF" + string.Join(Environment.NewLine, rows);
@@ -268,3 +433,4 @@ public sealed class LocalRepository
         return Csv(text);
     }
 }
+
