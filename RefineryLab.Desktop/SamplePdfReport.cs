@@ -96,7 +96,7 @@ public static class SamplePdfReport
 
     private static byte[] BuildPdf(IReadOnlyList<List<(string Text, int Size)>> pages)
     {
-        var objects = new List<byte[]> { [], [], Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>") };
+        var objects = new List<byte[]> { Array.Empty<byte>(), Array.Empty<byte>(), Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>") };
         var pageObjectIds = new List<int>();
         for (var index = 0; index < pages.Count; index++)
         {
